@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <title>Ender Popcat: The Final Frontier</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #050010; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: 'Arial Black', sans-serif; }
+        #game-container { position: relative; width: 800px; height: 450px; border: 4px solid #3d0066; background: #050010; overflow: hidden; border-radius: 15px; box-shadow: 0 0 50px #1a0033; }
+        #ui { position: absolute; top: 15px; left: 15px; color: #fff; z-index: 10; font-weight: bold; pointer-events: none; text-shadow: 2px 2px #000; }
+        #overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.85); color: white; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 20; cursor: pointer; text-align: center; }
+        .btn { padding: 15px 40px; background: #a335ee; color: #fff; border: none; border-radius: 50px; font-size: 24px; cursor: pointer; font-weight: bold; margin-top: 20px; box-shadow: 0 5px #000; }
+        #status-msg { position: absolute; bottom: 20px; right: 20px; color: #00ffff; font-weight: bold; font-size: 18px; display: none; text-shadow: 0 0 10px #00ffff; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="ui">
+        <div style="color:#00ffcc">SCORE: <span id="score">0</span></div>
+        <div style="color:#ffd700">COINS: <span id="coins">0</span></div>
+        <div style="color:#ff4444">DEATHS: <span id="deaths">0</span></div>
+    </div>
+    
+    <div id="status-msg">SPEED BOOST!</div>
+
+    <div id="overlay" onclick="startGame()">
+        <h1 style="font-size: 45px; margin:0; color:#d2c79a;">SPACE ENDER DASH</h1>
+        <p>🔵 Orb: กระโดดกลางอากาศ | 🧪 น้ำยา: วางบนพื้น<br><span style="color:#ff00ff;">ระวัง Ender Dragon ที่จะบินสวนมา!</span></p>
+        <button class="btn">START GAME</button>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="450"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const overlay = document.getElementById("overlay");
+    const statusMsg = document.getElementById("status-msg");
+
+    // Texture: End Stone
+    const tCanvas = document.createElement('canvas');
+    const tCtx = tCanvas.getContext('2d');
+    tCanvas.width = 64; tCanvas.height = 64;
+    tCtx.fillStyle = '#ded4a5'; tCtx.fillRect(0,0,64,64);
+    for(let i=0; i<15; i++) { tCtx.fillStyle = '#c5ba8a'; tCtx.fillRect(Math.random()*64, Math.random()*64, 12, 12); }
+    const endStonePattern = ctx.createPattern(tCanvas, 'repeat');
+
+    let gameActive = false, score = 0, coins = 0, deaths = 0, currentSpeed = 5, speedMod = 1, frame = 0;
+    let player = { x: 100, y: 200, w: 50, h: 50, dy: 0, jump: -14, grav: 0.7, grounded: false, touchingOrb: false, mouthOpen: false };
+    let platforms = [], obstacles = [], enemies = [], orbs = [], items = [], potions = [], stars = [];
+
+    // สร้างดาวพื้นหลัง
+    for(let i=0; i<100; i++) stars.push({x: Math.random()*800, y: Math.random()*450, s: Math.random()*2.5});
+
+    function startGame() {
+        gameActive = true; overlay.style.display = "none";
+        score = 0; currentSpeed = 5; speedMod = 1; frame = 0;
+        player.y = 200; player.dy = 0;
+        platforms = [{ x: 0, y: 360, w: 1000, h: 90 }];
+        obstacles = []; enemies = []; orbs = []; items = []; potions = [];
+        requestAnimationFrame(gameLoop);
+    }
+
+    const jump = () => { if(gameActive && (player.grounded || player.touchingOrb)) { player.dy = player.jump; player.grounded = false; player.touchingOrb = false; player.mouthOpen = true; setTimeout(()=>player.mouthOpen=false, 250); } };
+    window.onmousedown = (e) => { e.preventDefault(); jump(); };
+    window.onkeydown = (e) => { if(e.code === "Space") { e.preventDefault(); jump(); } };
+
+    function update() {
+        let finalSpeed = (currentSpeed + (score * 0.05)) * speedMod;
+        player.dy += player.grav;
+        player.y += player.dy;
+        player.grounded = false;
+        player.touchingOrb = false;
+        frame++;
+
+        stars.forEach(s => { s.x -= (finalSpeed * 0.15); if(s.x < 0) s.x = 800; });
+
+        for (let i = platforms.length - 1; i >= 0; i--) {
+            let p = platforms[i]; p.x -= finalSpeed;
+            if (player.x < p.x + p.w - 10 && player.x + player.w > p.x + 10 && player.y + player.h > p.y && player.y + player.h < p.y + p.h + player.dy + 10 && player.dy >= 0) {
+                player.y = p.y - player.h; player.dy = 0; player.grounded = true;
+            }
+            if (p.x + p.w < -100) platforms.splice(i, 1);
+        }
+
+        if (platforms.length > 0) {
+            let last = platforms[platforms.length - 1];
+            if (last.x + last.w < canvas.width + 100) {
+                let gap = 150 + Math.random() * 120;
+                let nextW = 400 + Math.random() * 400;
+                let nextY = 280 + Math.random() * 80;
+                let newPlatform = { x: last.x + last.w + gap, y: nextY, w: nextW, h: 100 };
+                platforms.push(newPlatform);
+                
+                orbs.push({ x: last.x + last.w + (gap/2), y: 220, r: 18 });
+                
+                // วางไอเทมและน้ำยา "บนพื้น"
+                if (Math.random() > 0.3) items.push({ x: newPlatform.x + 100, y: newPlatform.y - 30 });
+                if (Math.random() > 0.6) potions.push({ x: newPlatform.x + 200, y: newPlatform.y - 30, type: Math.random() > 0.5 ? 'fast' : 'slow' });
+                if (score > 10 && Math.random() > 0.5) obstacles.push({ x: newPlatform.x + 300, y: newPlatform.y - 35, w: 35, h: 35 });
+                
+                // สปอนมังกร (เพิ่มโอกาสให้มาบ่อยขึ้น)
+                if (score > 5 && Math.random() > 0.4) enemies.push({ x: 900, y: 50 + Math.random()*200, w: 90, h: 45, wingFrame: 0 });
+            }
+        }
+
+        orbs.forEach(o => { o.x -= finalSpeed; if(Math.hypot((player.x+25)-o.x, (player.y+25)-o.y) < 55) player.touchingOrb = true; });
+        items.forEach((m, i) => { m.x -= finalSpeed; if(Math.hypot((player.x+25)-m.x, (player.y+25)-m.y) < 45) { coins++; items.splice(i, 1); score += 5; } });
+        
+        potions.forEach((p, i) => { 
+            p.x -= finalSpeed; 
+            if(Math.hypot((player.x+25)-p.x, (player.y+25)-p.y) < 45) { 
+                speedMod = p.type === 'fast' ? 1.6 : 0.6; 
+                statusMsg.innerText = p.type === 'fast' ? "SPEED BOOST!" : "SLOWNESS!";
+                statusMsg.style.color = p.type === 'fast' ? "#00ffff" : "#ff00ff";
+                statusMsg.style.display = "block";
+                setTimeout(() => { speedMod = 1; statusMsg.style.display = "none"; }, 3000);
+                potions.splice(i, 1); 
+            } 
+        });
+
+        obstacles.forEach(o => { o.x -= finalSpeed; if(player.x < o.x + o.w-10 && player.x + player.w > o.x+10 && player.y + player.h > o.y+5) gameOver(); });
+        
+        enemies.forEach((e, i) => { 
+            e.x -= (finalSpeed + 3); e.wingFrame += 0.2;
+            if(player.x < e.x + e.w && player.x + player.w > e.x && player.y < e.y + e.h && player.y + player.h > e.y) gameOver(); 
+            if(e.x < -200) enemies.splice(i, 1);
+        });
+
+        if (player.y > canvas.height) gameOver();
+        document.getElementById("score").innerText = score;
+        document.getElementById("coins").innerText = coins;
+        document.getElementById("deaths").innerText = deaths;
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // วาดดาวระยิบระยับ
+        ctx.fillStyle = "#fff";
+        stars.forEach(s => ctx.fillRect(s.x, s.y, s.s, s.s));
+
+        // วาดพื้น End Stone
+        platforms.forEach(p => {
+            ctx.save(); ctx.translate(p.x, p.y); ctx.fillStyle = endStonePattern; ctx.fillRect(0, 0, p.w, p.h);
+            ctx.strokeStyle = "#5a008a"; ctx.lineWidth = 3; ctx.strokeRect(0, 0, p.w, p.h); ctx.restore();
+        });
+
+        // วาด Orb กรอบทอง
+        orbs.forEach(o => {
+            ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI*2);
+            ctx.fillStyle = player.touchingOrb ? "#fff" : "#00ccff"; ctx.fill();
+            ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 4; ctx.stroke();
+        });
+
+        // วาดเหรียญ
+        items.forEach(m => { ctx.fillStyle = "#ffd700"; ctx.beginPath(); ctx.arc(m.x, m.y, 12, 0, Math.PI*2); ctx.fill(); ctx.strokeStyle="#fff"; ctx.stroke(); });
+        
+        // วาดน้ำยา (วางบนพื้น)
+        potions.forEach(p => {
+            ctx.fillStyle = p.type === 'fast' ? "#00ffff" : "#ff00ff";
+            ctx.fillRect(p.x-10, p.y-20, 20, 25); ctx.fillRect(p.x-5, p.y-30, 10, 10);
+            ctx.fillStyle = "rgba(255,255,255,0.3)"; ctx.fillRect(p.x-6, p.y-18, 4, 10);
+        });
+
+        // วาดแมวเหลือง
+        ctx.save(); ctx.translate(player.x, player.y);
+        ctx.fillStyle = "#ffcc33"; ctx.fillRect(0, 10, 50, 40);
+        ctx.beginPath(); ctx.moveTo(0,10); ctx.lineTo(10,-8); ctx.lineTo(20,10); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(50,10); ctx.lineTo(40,-8); ctx.lineTo(30,10); ctx.fill();
+        ctx.fillStyle = "#000"; ctx.fillRect(35, 18, 6, 6);
+        if(player.mouthOpen) ctx.fillRect(10, 28, 25, 15); else ctx.fillRect(10, 32, 25, 4);
+        ctx.restore();
+
+        // วาดหนาม
+        ctx.fillStyle = "#666";
+        obstacles.forEach(o => { ctx.beginPath(); ctx.moveTo(o.x, o.y+o.h); ctx.lineTo(o.x+o.w/2, o.y); ctx.lineTo(o.x+o.w, o.y+o.h); ctx.fill(); });
+
+        // วาด Ender Dragon (ทรงเหลี่ยม)
+        enemies.forEach(e => {
+            ctx.save(); ctx.translate(e.x, e.y);
+            ctx.fillStyle = "#111";
+            ctx.fillRect(0, 0, e.w, e.h); // ตัว
+            ctx.fillRect(-25, 5, 30, 25); // หัว
+            ctx.fillStyle = "#ff00ff"; ctx.fillRect(-20, 12, 8, 8); // ตาม่วง
+            // ปีกขยับ
+            ctx.fillStyle = "#222";
+            let wingY = Math.sin(e.wingFrame) * 25;
+            ctx.beginPath(); ctx.moveTo(30, 10); ctx.lineTo(70, 10-wingY); ctx.lineTo(70, 40-wingY); ctx.fill();
+            ctx.restore();
+        });
+    }
+
+    function gameOver() {
+        gameActive = false; deaths++;
+        overlay.style.display = "flex"; 
+        document.getElementById("score").innerText = score;
+    }
+
+    function gameLoop() { if(gameActive) { update(); draw(); requestAnimationFrame(gameLoop); } }
+</script>
+</body>
+</html>
